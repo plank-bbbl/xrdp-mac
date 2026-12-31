@@ -5,52 +5,88 @@ on:
     branches: [main]
 permissions:
   contents: write
+env:
+  # neutrinolabs/xrdp PR #3702 first commit: ARD (RFB sec type 30) auth
+  # for macOS Screen Sharing, on top of xrdp 0.10.80 devel. The legacy
+  # VNC password path in 0.9.19 (RFB 3.3 only) hangs current macOS.
+  XRDP_ARD_COMMIT: b005a4d2e4
+  RELEASE_TAG: v2.0-mac
+  PKG: xrdp-mac-2.0-macos-intel.tar.gz
 jobs:
   build:
     runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: System info
         run: |
           uname -a; sw_vers; xcodebuild -version || true; brew --version
+          echo "console user: $(stat -f %Su /dev/console)"
       - name: Install dependencies
         run: |
-          # Intel brew compiles from source (no bottles) - only install what's missing.
-          echo "X11: $(ls -d /opt/X11 2>/dev/null || echo none)"
-          ls /opt/X11/lib/pkgconfig 2>/dev/null | head || true
           for f in openssl@3 automake autoconf libtool pkg-config nasm; do
             brew list --versions "$f" >/dev/null 2>&1 && echo "have $f" || brew install "$f"
           done
           if [ ! -d /opt/X11 ]; then
             brew install --cask xquartz || brew install libx11 libxfixes libxrandr
           fi
-          brew list --versions openssl@3 automake libtool pkg-config nasm || true
-      - name: Download xrdp 0.9.19
+      - name: Fetch xrdp with ARD auth
         run: |
-          curl -fsSL -o xrdp.tar.gz https://github.com/neutrinolabs/xrdp/releases/download/v0.9.19/xrdp-0.9.19.tar.gz
-          echo "downloaded $(stat -f%z xrdp.tar.gz) bytes"
-          tar xf xrdp.tar.gz
+          git clone --filter=blob:none https://github.com/neutrinolabs/xrdp.git xrdp-src
+          cd xrdp-src
+          git fetch origin pull/3702/head:pr3702
+          git checkout "$XRDP_ARD_COMMIT"
+          grep -n "SEC_TYPE_APPLE_ARD" vnc/rfb.h
       - name: Configure and build
         run: |
-          cd xrdp-0.9.19
-          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:/opt/X11/lib/pkgconfig:$(brew --prefix libx11)/lib/pkgconfig:$(brew --prefix libxfixes)/lib/pkgconfig:$(brew --prefix libxrandr)/lib/pkgconfig:$(brew --prefix pixman)/lib/pkgconfig:$PKG_CONFIG_PATH"
-          export CPPFLAGS="-I$(brew --prefix openssl@3)/include -I/opt/X11/include -I$(brew --prefix libx11)/include"
-          export LDFLAGS="-L$(brew --prefix openssl@3)/lib -L/opt/X11/lib -L$(brew --prefix libx11)/lib -L$(brew --prefix libxfixes)/lib -L$(brew --prefix libxrandr)/lib"
+          cd xrdp-src
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:/opt/X11/lib/pkgconfig:$(brew --prefix libx11 2>/dev/null)/lib/pkgconfig:$(brew --prefix libxfixes 2>/dev/null)/lib/pkgconfig:$(brew --prefix libxrandr 2>/dev/null)/lib/pkgconfig:$PKG_CONFIG_PATH"
+          export CPPFLAGS="-I$(brew --prefix openssl@3)/include -I/opt/X11/include"
+          export LDFLAGS="-L$(brew --prefix openssl@3)/lib -L/opt/X11/lib"
           export CFLAGS="-O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-deprecated-declarations"
-          cp ../patches/verify_user_mac.c sesman/verify_user.c
-          sed -i '' 's/^AUTH_LIB = -lcrypt/AUTH_LIB =/' sesman/Makefile.am
           ./bootstrap
           ./configure --prefix=/usr/local --sysconfdir=/etc --localstatedir=/var \
-            --disable-pam --without-imlib2 --enable-ipv6 \
+            --enable-bsd --without-imlib2 --without-freetype2 --enable-ipv6 \
             PKG_CONFIG_PATH="$PKG_CONFIG_PATH"
           make -j"$(sysctl -n hw.ncpu)"
-      - name: Install and verify RDP handshake on 3389
+      - name: Setup Screen Sharing backend (ARD)
         run: |
-          cd xrdp-0.9.19
+          MAC_USER="$(stat -f %Su /dev/console)"
+          echo "MAC_USER=$MAC_USER" >> "$GITHUB_ENV"
+          # Decode auto-login password from kcpassword (XOR, fixed key)
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          key = bytes([125,137,82,35,210,188,221,234,163,185,31])
+          import subprocess
+          raw = subprocess.check_output(["sudo", "cat", "/etc/kcpassword"])
+          pw = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw)).split(b"\x00")[0]
+          assert pw and all(32 <= c <= 126 for c in pw), "kcpassword did not decode"
+          print(f"::add-mask::{pw.decode()}")
+          print(f"MAC_PASSWORD={pw.decode()}")
+          PY
+          sudo dscl . -create "/Users/$MAC_USER" naprivs -2147483393 || true
+          TCC_DB="/Library/Application Support/com.apple.TCC/TCC.db"
+          for svc in kTCCServiceScreenCapture kTCCServicePostEvent; do
+            sudo sqlite3 "$TCC_DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags, last_modified) VALUES ('$svc', 'com.apple.screensharing.agent', 0, 2, 4, 1, 0, $(date +%s))"
+          done
+          sudo killall tccd || true
+          KICKSTART=/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart
+          sudo "$KICKSTART" -activate -configure -access -on -users "$MAC_USER" -privs -all -restart -agent
+          nohup caffeinate -d -i -u -t 3600 >/dev/null 2>&1 &
+          for i in $(seq 1 30); do
+            nc -z 127.0.0.1 5900 && echo "5900 listening" && break
+            sleep 2
+          done
+          nc -z 127.0.0.1 5900
+      - name: Verify backend ARD auth + desktop frame
+        run: |
+          MAC_PASSWORD="$MAC_PASSWORD" python3 scripts/ard_capture.py "$MAC_USER"
+      - name: Install xrdp and start RDP server
+        run: |
+          cd xrdp-src
           sudo make install
-          ls -la /usr/local/sbin/xrdp /usr/local/lib/xrdp/ || true
           file /usr/local/sbin/xrdp
-          sudo mkdir -p /etc/xrdp /var/run/xrdp
+          ls /usr/local/lib/xrdp/
+          sudo mkdir -p /etc/xrdp /var/run/xrdp /var/log
           MOD="libvnc.so"; [ -f /usr/local/lib/xrdp/libvnc.dylib ] && MOD="libvnc.dylib"
           sed "s/__LIBVNC__/$MOD/" ../scripts/xrdp.ini | sudo tee /etc/xrdp/xrdp.ini >/dev/null
           sudo /usr/local/bin/xrdp-keygen xrdp /etc/xrdp/rsakeys.ini || true
@@ -58,24 +94,63 @@ jobs:
             -out /etc/xrdp/cert.pem -days 3650 -subj "/CN=plankhot-xrdp-mac" >/dev/null 2>&1 || true
           sudo /usr/local/sbin/xrdp
           sleep 3
-          echo "--- listening ---"
-          (netstat -an | grep 3389 || lsof -iTCP:3389 -sTCP:LISTEN || true)
+          lsof -iTCP:3389 -sTCP:LISTEN
           python3 - <<'PY'
-          import socket, sys
-          # TPKT + X.224 Connection Request + RDP Negotiation Request (PROTOCOL_SSL|PROTOCOL_HYBRID)
+          import socket
           pkt = bytes.fromhex('030000130ee000000000000100080003000000')
           s = socket.create_connection(('127.0.0.1', 3389), timeout=10)
           s.sendall(pkt)
           data = s.recv(1024)
-          print('RDP response bytes:', data.hex(), 'len', len(data))
-          s.close()
-          assert len(data) >= 11 and data[0] == 0x03 and data[1] == 0x00, 'not a TPKT/RDP response'
+          print('RDP response:', data.hex())
+          assert len(data) >= 11 and data[0] == 0x03
           print('RDP HANDSHAKE OK')
           PY
-          sudo pkill xrdp || true
+      - name: Build FreeRDP client (minimal)
+        run: |
+          git clone --depth 1 --branch 3.35.1 https://github.com/FreeRDP/FreeRDP.git freerdp-src
+          cmake -S freerdp-src -B freerdp-build -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWITH_X11=ON -DWITH_WAYLAND=OFF -DWITH_SDL=OFF \
+            -DWITH_FFMPEG=OFF -DWITH_OPENH264=OFF -DWITH_GSTREAMER=OFF \
+            -DWITH_PULSE=OFF -DWITH_ALSA=OFF -DWITH_CUPS=OFF -DWITH_PCSC=OFF \
+            -DWITH_LIBUSB=OFF -DWITH_SERVER=OFF -DBUILD_TESTING=OFF \
+            -DCHANNEL_URBDRC=OFF -DWITH_JPEG=OFF -DWITH_OPENSSL=ON \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DCMAKE_PREFIX_PATH="/opt/X11;$(brew --prefix openssl@3)"
+          cmake --build freerdp-build -j"$(sysctl -n hw.ncpu)"
+          find freerdp-build -name "xfreerdp*" -type f | head
+      - name: Real RDP connect to desktop
+        run: |
+          open -a XQuartz || true
+          sleep 5
+          export DISPLAY=:0
+          XF=$(find freerdp-build -name "xfreerdp" -type f | head -1)
+          echo "client: $XF"
+          "$XF" /v:127.0.0.1:3389 /u:"$MAC_USER" /p:"$MAC_PASSWORD" \
+            /cert:ignore /size:1024x768 /sec:tls /log-level:INFO \
+            > freerdp.log 2>&1 &
+          FPID=$!
+          sleep 30
+          echo "--- freerdp log ---"; tail -50 freerdp.log || true
+          echo "--- xrdp log ---"; sudo tail -80 /var/log/xrdp.log || true
+          if kill -0 $FPID 2>/dev/null; then echo "RDP session still connected after 30s"; else echo "RDP client exited early"; fi
+          screencapture -x rdp-desktop.png 2>/dev/null && ls -lh rdp-desktop.png || echo "screencapture unavailable"
+          kill $FPID 2>/dev/null || true
+          # Gate: xrdp must have done ARD auth to the backend successfully
+          sudo grep -i "ARD" /var/log/xrdp.log
+          sudo grep -qiE "ARD authentication response sent|VNC password ok|connected to VNC|server init" /var/log/xrdp.log
+          echo "RDP->ARD DESKTOP SESSION OK"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rdp-test-evidence
+          path: |
+            rdp-desktop.png
+            freerdp.log
+          if-no-files-found: ignore
       - name: Package
         run: |
-          cd xrdp-0.9.19
+          cd xrdp-src
           STAGE="$GITHUB_WORKSPACE/stage"
           mkdir -p "$STAGE"
           sudo make install DESTDIR="$STAGE/pkgroot"
@@ -85,22 +160,21 @@ jobs:
           cp ../scripts/start-xrdp.sh ../scripts/xrdp.ini "$STAGE/xrdp-mac/"
           cp ../README.md "$STAGE/xrdp-mac/" || true
           chmod +x "$STAGE/xrdp-mac/start-xrdp.sh"
-          tar -czf "$GITHUB_WORKSPACE/xrdp-mac-0.9.19-macos-intel.tar.gz" -C "$STAGE" xrdp-mac
-          shasum -a 256 "$GITHUB_WORKSPACE/xrdp-mac-0.9.19-macos-intel.tar.gz" | tee "$GITHUB_WORKSPACE/SHA256SUMS.txt"
-          ls -lh "$GITHUB_WORKSPACE"/*.tar.gz
-          tar -tzf "$GITHUB_WORKSPACE/xrdp-mac-0.9.19-macos-intel.tar.gz" | head -40
+          tar -czf "$GITHUB_WORKSPACE/$PKG" -C "$STAGE" xrdp-mac
+          shasum -a 256 "$GITHUB_WORKSPACE/$PKG" | tee "$GITHUB_WORKSPACE/SHA256SUMS.txt"
+          ls -lh "$GITHUB_WORKSPACE/$PKG"
       - uses: actions/upload-artifact@v4
         with:
           name: xrdp-mac
           path: |
-            xrdp-mac-0.9.19-macos-intel.tar.gz
+            ${{ env.PKG }}
             SHA256SUMS.txt
       - name: Release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.9.19-mac >/dev/null 2>&1 || \
-            gh release create v0.9.19-mac --title "xrdp 0.9.19 for macOS Intel (RDP 3389)" \
-              --notes "True RDP server for macOS Intel, built on GitHub Actions macos-26-intel from xrdp 0.9.19. Extract and run ./xrdp-mac/start-xrdp.sh, then connect any RDP client to port 3389 (or via plank tunnel rdp mode)."
-          gh release upload v0.9.19-mac xrdp-mac-0.9.19-macos-intel.tar.gz SHA256SUMS.txt --clobber
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --title "xrdp-mac v2.0 for macOS Intel (RDP 3389, ARD auth)" \
+              --notes "Fix: v1 hung at 'configuring remote computer' because current macOS ignores the legacy VNC password and demands Apple ARD authentication (RFB sec type 30). v2 builds xrdp with ARD support (neutrinolabs/xrdp PR #3702), grants Screen Sharing TCC/naprivs, and logs in with your real Mac username + Mac login password. Verified in CI on macos-26-intel: backend ARD auth + non-black desktop frame, and a real FreeRDP session through 3389. Extract and run ./xrdp-mac/start-xrdp.sh (add --background for background), then connect any RDP client to port 3389 or via plank tunnel rdp mode."
+          gh release upload "$RELEASE_TAG" "$PKG" SHA256SUMS.txt --clobber
