@@ -38,6 +38,7 @@ jobs:
           export LDFLAGS="-L$(brew --prefix openssl@3)/lib -L/opt/X11/lib -L$(brew --prefix libx11)/lib -L$(brew --prefix libxfixes)/lib -L$(brew --prefix libxrandr)/lib"
           export CFLAGS="-O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-deprecated-declarations"
           cp ../patches/verify_user_mac.c sesman/verify_user.c
+          sed -i '' 's/^AUTH_LIB = -lcrypt/AUTH_LIB =/' sesman/Makefile.am
           ./bootstrap
           ./configure --prefix=/usr/local --sysconfdir=/etc --localstatedir=/var \
             --disable-pam --without-imlib2 --enable-ipv6 \
