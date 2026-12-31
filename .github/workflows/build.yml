@@ -127,9 +127,11 @@ jobs:
           find freerdp-build -name "xfreerdp*" -type f | head
       - name: Real RDP connect to desktop
         run: |
-          open -a XQuartz || true
-          sleep 5
           export DISPLAY=:0
+          /opt/X11/bin/Xquartz :0 > /tmp/xquartz.log 2>&1 &
+          for i in $(seq 1 15); do [ -S /tmp/.X11-unix/X0 ] && break; sleep 2; done
+          ls -la /tmp/.X11-unix/ || true
+          tail -20 /tmp/xquartz.log || true
           XF=$(find freerdp-build -name "xfreerdp" -type f | head -1)
           echo "client: $XF"
           "$XF" /v:127.0.0.1:3389 /u:"$MAC_USER" /p:"$MAC_PASSWORD" \
