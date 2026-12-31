@@ -24,7 +24,7 @@ if [ -f "$DIR/xrdp.ini" ]; then
 fi
 [ -f /etc/xrdp/rsakeys.ini ] || sudo /usr/local/bin/xrdp-keygen xrdp /etc/xrdp/rsakeys.ini || true
 if [ ! -f /etc/xrdp/cert.pem ]; then
-  sudo openssl req -x509 -newkey rsa:2048 -nodes \
+  sudo /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem -days 3650 \
     -subj "/CN=plankhot-xrdp-mac" >/dev/null 2>&1 || true
 fi

@@ -92,7 +92,7 @@ jobs:
           MOD="libvnc.so"; [ -f /usr/local/lib/xrdp/libvnc.dylib ] && MOD="libvnc.dylib"
           sed "s/__LIBVNC__/$MOD/" ../scripts/xrdp.ini | sudo tee /etc/xrdp/xrdp.ini >/dev/null
           sudo /usr/local/bin/xrdp-keygen xrdp /etc/xrdp/rsakeys.ini || true
-          sudo openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/xrdp/key.pem \
+          sudo /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/xrdp/key.pem \
             -out /etc/xrdp/cert.pem -days 3650 -subj "/CN=plankhot-xrdp-mac" >/dev/null 2>&1 || true
           sudo /usr/local/sbin/xrdp
           sleep 3
