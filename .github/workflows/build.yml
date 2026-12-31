@@ -15,9 +15,15 @@ jobs:
           uname -a; sw_vers; xcodebuild -version || true; brew --version
       - name: Install dependencies
         run: |
-          brew install openssl@3 automake autoconf libtool pkg-config nasm libx11 libxfixes libxrandr pixman || true
-          brew install --cask xquartz || echo "xquartz cask failed, continuing with brew X11 libs"
+          # Intel brew compiles from source (no bottles) - only install what's missing.
+          echo "X11: $(ls -d /opt/X11 2>/dev/null || echo none)"
           ls /opt/X11/lib/pkgconfig 2>/dev/null | head || true
+          for f in openssl@3 automake autoconf libtool pkg-config nasm; do
+            brew list --versions "$f" >/dev/null 2>&1 && echo "have $f" || brew install "$f"
+          done
+          if [ ! -d /opt/X11 ]; then
+            brew install --cask xquartz || brew install libx11 libxfixes libxrandr
+          fi
           brew list --versions openssl@3 automake libtool pkg-config nasm || true
       - name: Download xrdp 0.9.19
         run: |
