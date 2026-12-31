@@ -99,7 +99,7 @@ jobs:
           sleep 3
           echo "--- xrdp stdout ---"; cat /tmp/xrdp-ci.log || true
           echo "--- xrdp log ---"; sudo cat /var/log/xrdp.log 2>/dev/null | tail -40 || true
-          lsof -iTCP:3389 -sTCP:LISTEN
+          sudo lsof -iTCP:3389 -sTCP:LISTEN || nc -z 127.0.0.1 3389
           python3 - <<'PY'
           import socket
           pkt = bytes.fromhex('030000130ee000000000000100080003000000')
