@@ -54,15 +54,17 @@ jobs:
           MAC_USER="$(stat -f %Su /dev/console)"
           echo "MAC_USER=$MAC_USER" >> "$GITHUB_ENV"
           # Decode auto-login password from kcpassword (XOR, fixed key)
-          python3 - <<'PY' >> "$GITHUB_ENV"
+          MAC_PASSWORD=$(python3 - <<'PY'
           key = bytes([125,137,82,35,210,188,221,234,163,185,31])
-          import subprocess
+          import subprocess, sys
           raw = subprocess.check_output(["sudo", "cat", "/etc/kcpassword"])
           pw = bytes(b ^ key[i % len(key)] for i, b in enumerate(raw)).split(b"\x00")[0]
           assert pw and all(32 <= c <= 126 for c in pw), "kcpassword did not decode"
-          print(f"::add-mask::{pw.decode()}")
-          print(f"MAC_PASSWORD={pw.decode()}")
+          sys.stdout.write(pw.decode())
           PY
+          )
+          echo "::add-mask::$MAC_PASSWORD"
+          echo "MAC_PASSWORD=$MAC_PASSWORD" >> "$GITHUB_ENV"
           sudo dscl . -create "/Users/$MAC_USER" naprivs -2147483393 || true
           TCC_DB="/Library/Application Support/com.apple.TCC/TCC.db"
           for svc in kTCCServiceScreenCapture kTCCServicePostEvent; do
