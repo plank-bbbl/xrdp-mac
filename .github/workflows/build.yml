@@ -43,7 +43,7 @@ jobs:
           export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig:/opt/X11/lib/pkgconfig:$(brew --prefix libx11 2>/dev/null)/lib/pkgconfig:$(brew --prefix libxfixes 2>/dev/null)/lib/pkgconfig:$(brew --prefix libxrandr 2>/dev/null)/lib/pkgconfig:$PKG_CONFIG_PATH"
           export CPPFLAGS="-I$(brew --prefix openssl@3)/include -I/opt/X11/include"
           export LDFLAGS="-L$(brew --prefix openssl@3)/lib -L/opt/X11/lib"
-          export CFLAGS="-O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-deprecated-declarations"
+          export CFLAGS="-O2 -Wno-implicit-function-declaration -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-deprecated-declarations -DLOGIN_NAME_MAX=256"
           ./bootstrap
           ./configure --prefix=/usr/local --sysconfdir=/etc --localstatedir=/var \
             --disable-pam --enable-bsd --without-imlib2 --without-freetype2 --enable-ipv6 \
