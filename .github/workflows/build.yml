@@ -94,8 +94,11 @@ jobs:
           sudo /usr/local/bin/xrdp-keygen xrdp /etc/xrdp/rsakeys.ini || true
           sudo /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/xrdp/key.pem \
             -out /etc/xrdp/cert.pem -days 3650 -subj "/CN=plankhot-xrdp-mac" >/dev/null 2>&1 || true
-          sudo /usr/local/sbin/xrdp
+          ls -la /etc/xrdp/
+          sudo /usr/local/sbin/xrdp --nodaemon > /tmp/xrdp-ci.log 2>&1 &
           sleep 3
+          echo "--- xrdp stdout ---"; cat /tmp/xrdp-ci.log || true
+          echo "--- xrdp log ---"; sudo cat /var/log/xrdp.log 2>/dev/null | tail -40 || true
           lsof -iTCP:3389 -sTCP:LISTEN
           python3 - <<'PY'
           import socket
