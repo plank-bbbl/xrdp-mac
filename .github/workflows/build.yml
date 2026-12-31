@@ -112,11 +112,12 @@ jobs:
           PY
       - name: Build FreeRDP client (minimal)
         run: |
+          brew list --versions uriparser >/dev/null 2>&1 || brew install uriparser || true
           git clone --depth 1 --branch 3.35.1 https://github.com/FreeRDP/FreeRDP.git freerdp-src
           cmake -S freerdp-src -B freerdp-build -GNinja \
             -DCMAKE_BUILD_TYPE=Release \
             -DWITH_X11=ON -DWITH_WAYLAND=OFF -DWITH_SDL=OFF \
-            -DWITH_FFMPEG=OFF -DWITH_OPENH264=OFF -DWITH_GSTREAMER=OFF \
+            -DWITH_FFMPEG=OFF -DWITH_SWSCALE=OFF -DWITH_OPENH264=OFF -DWITH_GSTREAMER=OFF \
             -DWITH_PULSE=OFF -DWITH_ALSA=OFF -DWITH_CUPS=OFF -DWITH_PCSC=OFF \
             -DWITH_LIBUSB=OFF -DWITH_SERVER=OFF -DBUILD_TESTING=OFF \
             -DCHANNEL_URBDRC=OFF -DWITH_JPEG=OFF -DWITH_OPENSSL=ON \
